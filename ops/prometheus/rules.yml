@@ -1,0 +1,18 @@
+groups:
+  - name: latency
+    rules:
+      - record: route:http_request_duration_seconds:p95_5m
+        expr: histogram_quantile(0.95, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))
+      - record: route:http_request_duration_seconds:p99_5m
+        expr: histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))
+      - record: job:http_requests:error_ratio_5m
+        # 502 and 504 are a tool's failure passed on, not the proxy's; ToolFailures covers them.
+        expr: sum by (job) (rate(http_request_duration_seconds_count{status_code=~"500|503"}[5m])) / clamp_min(sum by (job) (rate(http_request_duration_seconds_count[5m])), 1e-9)
+  - name: calls
+    rules:
+      - record: dependency:latency_seconds:p99_5m
+        expr: histogram_quantile(0.99, sum by (le, dependency) (rate(dependency_latency_seconds_bucket[5m])))
+      - record: effect:policy_decisions:rate5m
+        expr: sum by (effect) (rate(policy_decisions_total[5m]))
+      - record: job:tool_failures:ratio_10m
+        expr: sum(rate(tool_executions_total{outcome!="succeeded"}[10m])) / clamp_min(sum(rate(tool_executions_total[10m])), 1e-9)

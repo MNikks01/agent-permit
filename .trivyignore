@@ -1,0 +1,3 @@
+# busybox wget, FTP resume. Alpine lists the fix (1.38.0-r12) but had not published the package on 19 Dec 2026.
+# Nothing here uses FTP: wget only calls the container's own health endpoint. The entry expires so it gets looked at again.
+CVE-2026-124747 exp:2027-01-18

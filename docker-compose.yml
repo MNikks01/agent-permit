@@ -1,0 +1,97 @@
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  stop_grace_period: 20s
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: permit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: permit
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U permit"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Reachable only on the Compose network. authz.rego limits its API to decisions and health.
+  opa:
+    <<: *hardened
+    image: openpolicyagent/opa:1.23.3-static@sha256:897ef5d4b6620fdefbf24cc2bcb82d1fddc66d0f89235f4ca723710b722323a2
+    command:
+      [run, --server, "--addr=:8181", --authorization=basic, --disable-telemetry, --log-level=error, --shutdown-wait-period=3, /policy]
+    volumes: ["./ops/opa:/policy:ro"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/opa",
+          "eval",
+          "--fail",
+          'r := http.send({"method": "get", "url": "http://localhost:8181/health", "raise_error": false}); r.status_code == 200',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *hardened
+    stop_grace_period: 25s
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    depends_on:
+      postgres: { condition: service_healthy }
+      opa: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://permit:${POSTGRES_PASSWORD}@postgres:5432/permit
+      OPA_URL: http://opa:8181
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
+      CALL_RATE_LIMIT_PER_MINUTE: ${CALL_RATE_LIMIT_PER_MINUTE:-120}
+      ADMIN_WRITE_RATE_LIMIT_PER_MINUTE: ${ADMIN_WRITE_RATE_LIMIT_PER_MINUTE:-120}
+      APPROVAL_TTL_MINUTES: ${APPROVAL_TTL_MINUTES:-60}
+      ARGS_RETENTION_DAYS: ${ARGS_RETENTION_DAYS:-30}
+      # Dev and CI only, so tools can point at the bundled mock tools. Never set it in production.
+      ALLOW_INSECURE_TOOL_URLS: ${ALLOW_INSECURE_TOOL_URLS:-false}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      APP_ENV: ${APP_ENV:-development}
+      GIT_SHA: ${GIT_SHA:-}
+    ports: ["${API_PORT:-3000}:3000"]
+
+  mock-tools:
+    <<: *hardened
+    profiles: [dev]
+    build: { context: ., dockerfile: apps/api/Dockerfile }
+    command: ["node", "dist/dev/mock-tools.js"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/healthz"]
+      interval: 5s
+      retries: 10
+
+  web:
+    <<: *hardened
+    build: { context: ., dockerfile: apps/web/Dockerfile }
+    environment:
+      API_URL: http://api:3000
+      # The workspace's admin key; the web app sends it server-side only. Create one with: docker compose exec api node dist/keys.js web
+      WEB_API_KEY: ${WEB_API_KEY:-}
+    ports: ["${WEB_PORT:-3001}:3001"]
+    tmpfs: [/app/apps/web/.next/cache]
+    depends_on:
+      api: { condition: service_healthy }
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    volumes: ["./ops/prometheus:/etc/prometheus:ro"]
+    ports: ["${PROMETHEUS_PORT:-9090}:9090"]
+    depends_on: [api]
+
+volumes:
+  pgdata:

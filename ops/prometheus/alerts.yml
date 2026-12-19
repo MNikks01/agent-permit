@@ -1,0 +1,64 @@
+groups:
+  - name: api
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "API scrape target is down" }
+      - alert: HighErrorRate
+        expr: job:http_requests:error_ratio_5m{job="api"} > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "More than 2% of API requests return 500 or 503" }
+      - alert: HighP99Latency
+        # Call routes include the tool's own time, so they are judged by DecisionsSlow instead.
+        expr: route:http_request_duration_seconds:p99_5m{route!~"/v1/agent/calls.*|/v1/policy/preview|/v1/audit/.+"} > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "p99 latency above 1 s on {{ $labels.route }}" }
+      - alert: ApiNotReady
+        expr: max_over_time(dependency_up{job="api",dependency="postgres"}[5m]) == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "API readiness is failing: Postgres unreachable" }
+  - name: policy
+    rules:
+      - alert: PolicyEngineDown
+        expr: dependency_up{job="api",dependency="opa"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "OPA is unreachable: every agent tool call is being refused" }
+      - alert: DecisionsSlow
+        expr: dependency:latency_seconds:p99_5m{dependency="opa"} > 0.25
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "p99 policy decision time is above 250 ms" }
+      - alert: DenialSpike
+        expr: effect:policy_decisions:rate5m{effect="deny"} > 1 and ignoring(effect) effect:policy_decisions:rate5m{effect="deny"} > ignoring(effect) effect:policy_decisions:rate5m{effect="allow"}
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Agents are being denied more often than allowed: a bad policy change, or an agent probing its limits" }
+  - name: calls
+    rules:
+      - alert: ToolFailures
+        expr: job:tool_failures:ratio_10m > 0.2
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "More than 20% of tool calls fail or end unknown" }
+      - alert: ApprovalBacklog
+        expr: approvals_pending > 50
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $value }} tool calls are waiting for a person" }
+      - alert: ApprovalsIgnored
+        expr: approvals_oldest_pending_seconds > 45 * 60
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "An approval has waited over 45 minutes; by default it expires at 60" }
+      - alert: SweepStalled
+        expr: time() - max(sweep_last_success_timestamp_seconds) > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          { summary: "The expiry sweep has not finished for 5 minutes: approvals past their time still refuse to run, but are not closed" }

@@ -1,0 +1,105 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      OPA_URL: http://localhost:8181
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod --audit-level high
+      - run: pnpm lint # circular-dependency check, ESLint, Prettier
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Check and start OPA (tests run against the real policy)
+        run: |
+          IMAGE=$(grep -o 'openpolicyagent/opa:[^ ]*' docker-compose.yml)
+          docker run --rm -v "$PWD/ops/opa:/policy:ro" "$IMAGE" check --strict /policy
+          docker run -d -p 8181:8181 -v "$PWD/ops/opa:/policy:ro" "$IMAGE" run --server --addr=:8181 --authorization=basic /policy
+          curl -sf --retry 20 --retry-delay 1 --retry-all-errors http://localhost:8181/health
+      - run: pnpm test
+      - name: Validate Prometheus rules
+        run: docker run --rm -v "$PWD/ops/prometheus:/r:ro" --entrypoint promtool prom/prometheus:v3.5.0 check rules /r/rules.yml /r/alerts.yml
+
+  e2e:
+    # Staging-style smoke test: real images, real database, backup/restore, graceful stop.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the stack
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "SECRET_KEY=$(openssl rand -base64 32)"
+            echo "ALLOW_INSECURE_TOOL_URLS=true"
+            echo "GIT_SHA=${{ github.sha }}"
+          } > .env
+          docker compose --profile dev --profile monitoring up -d --build --wait
+      - name: Smoke test (allow, hold, approve, run once, deny, revoke, audit chain)
+        run: scripts/smoke.sh http://localhost:3000 "$(docker compose exec -T api node dist/keys.js ci)" http://mock-tools:4000
+      - name: Give the web app its API key
+        run: |
+          echo "WEB_API_KEY=$(docker compose exec -T api node dist/keys.js web)" >> .env
+          docker compose up -d --wait web
+          curl -sf http://localhost:3001/ | grep -q "Waiting for approval"
+      - name: Alert rules loaded and call metrics scraped
+        run: |
+          for i in $(seq 1 20); do
+            curl -s 'http://localhost:9090/api/v1/query?query=policy_decisions_total' | grep -q '"result":\[{' && break
+            sleep 3
+          done
+          curl -s 'http://localhost:9090/api/v1/query?query=policy_decisions_total' | grep -q '"result":\[{'
+          curl -sf http://localhost:9090/api/v1/rules | grep -q PolicyEngineDown
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Browser tests (Playwright)
+        working-directory: apps/web
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          E2E_API_KEY="$(grep ^WEB_API_KEY= ../../.env | cut -d= -f2-)" E2E_TOOLS_URL=http://mock-tools:4000 pnpm e2e # the web app shows only its own key's data
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: { name: playwright-traces, path: apps/web/test-results }
+      - run: scripts/backup-restore-test.sh
+      - name: Graceful stop exits 0
+        run: |
+          docker compose stop api web
+          for s in api web; do test "$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq $s)")" = 0; done
+      - if: failure()
+        run: docker compose --profile dev --profile monitoring logs
+      - if: always()
+        run: docker compose --profile dev --profile monitoring down -v
+
+  image:
+    # Images are tagged with the commit SHA so any previous build can be redeployed for rollback.
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      matrix: { app: [api, web] }
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f apps/${{ matrix.app }}/Dockerfile -t agent-permit-${{ matrix.app }}:${{ github.sha }} .
+      - name: Scan image (Trivy, fail on fixable HIGH/CRITICAL)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/.trivyignore:ro" aquasec/trivy:0.69.3 image --ignorefile /.trivyignore --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed agent-permit-${{ matrix.app }}:${{ github.sha }}
