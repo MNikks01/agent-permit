@@ -61,6 +61,7 @@ test("a policy is published, an agent is held, a person approves, the call runs 
     .click();
   await page.waitForURL(`**/calls/${held.id}`);
   await expect(page.getByText('"amount": 90000')).toBeVisible();
+  await expect(page.getByLabel("Your name")).toHaveCSS("border-top-style", "solid");
   await page.getByLabel("Your name").fill("E2E Manager");
   await page.getByLabel(/^Reason/).fill("Annual review");
   await page.getByRole("button", { name: "Approve" }).click();

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { revokeSession } from "@/app/actions";
-import { quiet } from "@/app/forms";
+import { quiet } from "@/lib/styles";
 import { Badge, Empty, ErrorNote, NeedsKey, Table, Td } from "@/app/ui";
 import { apiGet, configured, SessionListSchema, ToolListSchema } from "@/lib/api";
 import { left, when } from "@/lib/format";

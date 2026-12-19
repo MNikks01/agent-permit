@@ -2,13 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, type ReactNode } from "react";
+import { button, input, quiet } from "@/lib/styles";
 import { type PolicyState, savePolicy } from "./actions";
 import { EffectBadge } from "./ui";
 
-export const input = "rounded-md border border-zinc-300 bg-transparent px-2 py-1 text-sm dark:border-zinc-700";
-export const button =
-  "rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900";
-export const quiet = "rounded-md border border-zinc-300 px-3 py-1.5 text-sm font-medium disabled:opacity-50 dark:border-zinc-700";
 const Field = ({ name, children }: { name: string; children: ReactNode }) => (
   <label className="flex flex-col gap-1 text-sm">
     {name}

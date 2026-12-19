@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { decide } from "@/app/actions";
-import { AutoRefresh, button, input, quiet } from "@/app/forms";
+import { AutoRefresh } from "@/app/forms";
 import { Badge, ErrorNote, NeedsKey, statusTone } from "@/app/ui";
 import { apiGet, CallSchema, configured, Id } from "@/lib/api";
 import { label, left, when } from "@/lib/format";
+import { button, input, quiet } from "@/lib/styles";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Tool call" };
