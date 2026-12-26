@@ -15,11 +15,11 @@
     "keys:create": "node dist/keys.js"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
-    "@sentry/node": "^11.23.0",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@sentry/node": "^11.29.0",
     "cors": "^2.8.6",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.5",
+    "express-rate-limit": "^8.7.6",
     "helmet": "^8.3.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
@@ -30,7 +30,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
